@@ -1,0 +1,15 @@
+# Binary (built artifact at repo root)
+/repo-harness
+/dist/
+
+# Test artifacts
+*.test
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
