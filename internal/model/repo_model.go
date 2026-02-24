@@ -158,3 +158,18 @@ type DriftChange struct {
 	Before   string `json:"before"`
 	After    string `json:"after"`
 }
+
+// ScoreResult captures the composite harness effectiveness score.
+type ScoreResult struct {
+	Total      int              `json:"total"`     // 0-100
+	MaxScore   int              `json:"max_score"` // 100
+	Dimensions []DimensionScore `json:"dimensions"`
+}
+
+// DimensionScore captures the score for a single scoring dimension.
+type DimensionScore struct {
+	Name     string   `json:"name"`
+	Score    int      `json:"score"`
+	MaxScore int      `json:"max_score"`
+	Details  []string `json:"details,omitempty"`
+}

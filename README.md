@@ -49,10 +49,11 @@ repo-harness scan --json /path/to/repo
 |---------|-------------|
 | `scan [path]` | Deterministic scan — outputs the repo's structural model |
 | `infer [path]` | LLM-assisted inference — architecture summary, command matrix, risks, constraints |
-| `bootstrap [path]` | Full pipeline: scan → infer → interview → generate → validate |
+| `bootstrap [path]` | Full pipeline: scan → infer → interview → generate → validate → score |
 | `refresh [path]` | Re-scan and update artifacts if drift is detected |
 | `check [path]` | CI-friendly drift check — exits non-zero if artifacts are stale |
 | `learn [path]` | Record a failure from stdin JSON for future remediation |
+| `score [path]` | Score harness effectiveness (0-100) across 7 dimensions |
 
 ### Bootstrap flags
 
@@ -60,11 +61,19 @@ repo-harness scan --json /path/to/repo
 --skip-inference       Skip LLM inference (deterministic output only, no auth needed)
 --non-interactive      Skip the clarifying interview, use defaults
 --skip-validation      Skip post-generation validation
+--min-score int        Minimum acceptable score (0-100); artifacts are removed if below (default 60)
 --vertex               Use Vertex AI with Google Cloud auth
 --gcp-project string   GCP project ID (required with --vertex, or set GOOGLE_CLOUD_PROJECT / ANTHROPIC_VERTEX_PROJECT_ID)
 --gcp-region string    GCP region (required with --vertex, or set GOOGLE_CLOUD_REGION / CLOUD_ML_REGION)
 --api-key string       Anthropic API key (defaults to ANTHROPIC_API_KEY env)
 --model string         Claude model for inference (defaults to claude-sonnet-4-5)
+```
+
+### Score flags
+
+```
+--json       Output structured JSON
+--details    Show per-item breakdown under each dimension
 ```
 
 ## What it detects
@@ -155,6 +164,37 @@ repo-harness infer --model claude-sonnet-4-5 /path/to/repo
 repo-harness bootstrap --vertex --gcp-project my-project --gcp-region us-east5 /path/to/repo
 ```
 
+## Harness scoring
+
+The `score` command evaluates generated artifacts across 7 dimensions and produces a composite 0-100 score:
+
+| Dimension | Max | What it measures |
+|-----------|-----|------------------|
+| Command coverage | 25 | build/test/lint/format commands present across all scopes (root + packages) |
+| Script coverage | 15 | agent-{test,lint,build} scripts: missing (0), stub (half), functional (full) |
+| Reference quality | 15 | Config files (CI, conventions, build, test) referenced in AGENTS.md |
+| Freshness | 20 | No drift = full score, -4 per drift item, floor at 0 |
+| Constraint enforcement | 10 | % of detected conventions that are mechanically enforced |
+| Monorepo coverage | 10 | % of packages with scoped AGENTS.md (non-monorepo = full score) |
+| Ambiguity resolution | 5 | % of detected ambiguities with matching interview answers |
+
+```sh
+# Standalone scoring
+repo-harness score /path/to/repo
+repo-harness score --json /path/to/repo
+repo-harness score --details /path/to/repo
+```
+
+Scoring also runs automatically at the end of `bootstrap`. If the score falls below the minimum threshold (default: 60), all generated artifacts are removed and the command exits with an error. Use `--min-score` to adjust:
+
+```sh
+# Accept lower-quality output
+repo-harness bootstrap --min-score 40 /path/to/repo
+
+# Require high quality
+repo-harness bootstrap --min-score 80 /path/to/repo
+```
+
 ## Drift detection
 
 After an initial bootstrap, `refresh` and `check` compare the current repo state against the stored model:
@@ -191,6 +231,7 @@ internal/
   interview/               Interactive clarifying interview
   generator/               Artifact generation (AGENTS.md, scripts, tracking files)
   validator/               Post-generation validation (commands, refs, secrets, constraints)
+  scorer/                  Harness effectiveness scoring (7 dimensions, 0-100)
   maintainer/              Drift detection and failure learning
 ```
 

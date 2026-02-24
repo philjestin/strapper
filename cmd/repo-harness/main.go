@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pmiddleton/repo-harness/internal/generator"
@@ -12,6 +13,7 @@ import (
 	"github.com/pmiddleton/repo-harness/internal/maintainer"
 	"github.com/pmiddleton/repo-harness/internal/model"
 	"github.com/pmiddleton/repo-harness/internal/scanner"
+	"github.com/pmiddleton/repo-harness/internal/scorer"
 	"github.com/pmiddleton/repo-harness/internal/validator"
 	"github.com/spf13/cobra"
 )
@@ -31,6 +33,7 @@ func main() {
 	rootCmd.AddCommand(refreshCmd())
 	rootCmd.AddCommand(checkCmd())
 	rootCmd.AddCommand(learnCmd())
+	rootCmd.AddCommand(scoreCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -151,6 +154,7 @@ func bootstrapCmd() *cobra.Command {
 		nonInteractive bool
 		skipValidation bool
 		skipInference  bool
+		minScore       int
 		apiKey         string
 		llmModel       string
 		useVertex      bool
@@ -232,7 +236,21 @@ func bootstrapCmd() *cobra.Command {
 				printValidationResult(valResult)
 			}
 
-			fmt.Println("\nBootstrap complete.")
+			// Phase 6: Score
+			fmt.Println("\n==> Scoring harness effectiveness...")
+			scoreResult, err := scorer.Score(path)
+			if err != nil {
+				fmt.Printf("  Warning: scoring failed: %v\n", err)
+			} else {
+				printScoreResult(scoreResult, false)
+				if scoreResult.Total < minScore {
+					fmt.Printf("Score %d/%d is below minimum threshold of %d. Removing generated artifacts.\n", scoreResult.Total, scoreResult.MaxScore, minScore)
+					removeGeneratedArtifacts(path, result)
+					return fmt.Errorf("bootstrap scored %d/%d (minimum: %d)", scoreResult.Total, scoreResult.MaxScore, minScore)
+				}
+			}
+
+			fmt.Println("Bootstrap complete.")
 			return nil
 		},
 	}
@@ -240,6 +258,7 @@ func bootstrapCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Skip interview, use defaults")
 	cmd.Flags().BoolVar(&skipValidation, "skip-validation", false, "Skip artifact validation")
 	cmd.Flags().BoolVar(&skipInference, "skip-inference", false, "Skip LLM inference (deterministic output only)")
+	cmd.Flags().IntVar(&minScore, "min-score", 60, "Minimum acceptable score (0-100); artifacts are removed if below")
 	cmd.Flags().StringVar(&apiKey, "api-key", "", "Anthropic API key (defaults to ANTHROPIC_API_KEY env)")
 	cmd.Flags().StringVar(&llmModel, "model", "", "Model to use for inference (defaults to claude-sonnet-4-5)")
 	cmd.Flags().BoolVar(&useVertex, "vertex", false, "Use Vertex AI with Google Cloud auth (requires gcloud auth)")
@@ -340,6 +359,46 @@ func learnCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func scoreCmd() *cobra.Command {
+	var (
+		outputJSON  bool
+		showDetails bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "score [path]",
+		Short: "Score the effectiveness of generated harness artifacts (0-100)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path := "."
+			if len(args) > 0 {
+				path = args[0]
+			}
+
+			result, err := scorer.Score(path)
+			if err != nil {
+				return fmt.Errorf("scoring failed: %w", err)
+			}
+
+			if outputJSON {
+				data, err := json.MarshalIndent(result, "", "  ")
+				if err != nil {
+					return err
+				}
+				fmt.Println(string(data))
+				return nil
+			}
+
+			printScoreResult(result, showDetails)
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output structured JSON")
+	cmd.Flags().BoolVar(&showDetails, "details", false, "Show per-item breakdown under each dimension")
+	return cmd
 }
 
 // --- Output helpers ---
@@ -531,6 +590,58 @@ func printDriftReport(r *model.DriftReport) {
 	for _, c := range r.ChangedToolchain {
 		fmt.Printf("  Toolchain: %s %s\n", c.Item, c.After)
 	}
+}
+
+func printScoreResult(r *model.ScoreResult, showDetails bool) {
+	fmt.Printf("\nHarness Score: %d/%d\n\n", r.Total, r.MaxScore)
+
+	for _, d := range r.Dimensions {
+		// Build summary from first detail if available
+		summary := ""
+		if len(d.Details) > 0 {
+			summary = d.Details[0]
+		} else if d.Score == d.MaxScore {
+			summary = "full score"
+		}
+
+		fmt.Printf("  %-25s %2d/%-2d", d.Name+":", d.Score, d.MaxScore)
+		if summary != "" {
+			fmt.Printf("  (%s)", summary)
+		}
+		fmt.Println()
+
+		if showDetails && len(d.Details) > 1 {
+			for _, detail := range d.Details[1:] {
+				fmt.Printf("    - %s\n", detail)
+			}
+		}
+	}
+	fmt.Println()
+}
+
+func removeGeneratedArtifacts(root string, result *generator.Result) {
+	removed := 0
+	for _, f := range result.FilesCreated {
+		path := filepath.Join(root, f)
+		if err := os.Remove(path); err == nil {
+			removed++
+			fmt.Printf("  removed %s\n", f)
+		}
+	}
+	for _, f := range result.FilesUpdated {
+		path := filepath.Join(root, f)
+		if err := os.Remove(path); err == nil {
+			removed++
+			fmt.Printf("  removed %s\n", f)
+		}
+	}
+	// Clean up empty directories left behind
+	for _, dir := range []string{"scripts", "agent", ".repo-harness"} {
+		dirPath := filepath.Join(root, dir)
+		// os.Remove only removes empty directories, so this is safe
+		os.Remove(dirPath)
+	}
+	fmt.Printf("  %d artifact(s) removed\n", removed)
 }
 
 func init() {
