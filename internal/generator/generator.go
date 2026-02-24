@@ -493,7 +493,7 @@ func writeScripts(m *model.RepoModel, result *Result) error {
 			s.command = fmt.Sprintf("echo 'No %s command configured. Update this script or AGENTS.md.' && exit 1", s.desc)
 		}
 
-		content := generateScript(s.name, s.command, s.desc)
+		content := GenerateScript(s.name, s.command, s.desc)
 		path := filepath.Join(scriptsDir, s.name)
 		if err := writeFile(path, content); err != nil {
 			return err
@@ -507,7 +507,8 @@ func writeScripts(m *model.RepoModel, result *Result) error {
 	return nil
 }
 
-func generateScript(name, command, desc string) string {
+// GenerateScript produces the shell script content for a named wrapper script.
+func GenerateScript(name, command, desc string) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/env bash\n")
 	b.WriteString(fmt.Sprintf("# %s — %s\n", name, desc))

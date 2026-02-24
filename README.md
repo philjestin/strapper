@@ -49,11 +49,12 @@ repo-harness scan --json /path/to/repo
 |---------|-------------|
 | `scan [path]` | Deterministic scan — outputs the repo's structural model |
 | `infer [path]` | LLM-assisted inference — architecture summary, command matrix, risks, constraints |
-| `bootstrap [path]` | Full pipeline: scan → infer → interview → generate → validate → score |
+| `bootstrap [path]` | Full pipeline: scan → infer → interview → generate → validate → score → remediate |
 | `refresh [path]` | Re-scan and update artifacts if drift is detected |
 | `check [path]` | CI-friendly drift check — exits non-zero if artifacts are stale |
 | `learn [path]` | Record a failure from stdin JSON for future remediation |
 | `score [path]` | Score harness effectiveness (0-100) across 7 dimensions |
+| `mcp` | Start MCP server on stdio (Claude Code plugin) |
 
 ### Bootstrap flags
 
@@ -195,6 +196,27 @@ repo-harness bootstrap --min-score 40 /path/to/repo
 repo-harness bootstrap --min-score 80 /path/to/repo
 ```
 
+## Self-healing remediation
+
+When `bootstrap` scores below the minimum threshold (default: 60) and LLM inference is enabled, the tool automatically attempts to fix deficiencies before giving up. The remediation loop:
+
+1. Parses the score breakdown to identify actionable gaps (missing commands, stub scripts, unreferenced configs, unresolved ambiguities, uncovered packages)
+2. Sends all deficiencies to Claude in a single API call with structured tools
+3. Applies the suggested fixes to disk (rewrites scripts, updates AGENTS.md, creates scoped docs, merges interview answers)
+4. Re-scores and repeats if still below threshold (max 2 attempts)
+
+Non-remediable dimensions (Freshness and Constraint enforcement) are skipped — Freshness is handled by re-scanning, and constraint enforcement requires actual tool config files.
+
+Remediation is skipped when `--skip-inference` is set (no LLM access available).
+
+```sh
+# Bootstrap with remediation (default behavior when LLM is available)
+repo-harness bootstrap --min-score 60 /path/to/repo
+
+# Skip remediation (deterministic only)
+repo-harness bootstrap --skip-inference /path/to/repo
+```
+
 ## Drift detection
 
 After an initial bootstrap, `refresh` and `check` compare the current repo state against the stored model:
@@ -220,10 +242,49 @@ echo '{"command":"go test ./...", "exit_code":1, "stderr":"missing import", "con
 
 Failures are appended to `.repo-harness/failure_log.jsonl` and can inform future doc updates.
 
+## MCP Server (Claude Code plugin)
+
+repo-harness can run as an MCP server, allowing Claude Code to call it as a tool during conversations.
+
+### Starting the server
+
+```sh
+repo-harness mcp
+```
+
+This starts an MCP server on stdio, speaking the Model Context Protocol.
+
+### Claude Code configuration
+
+Add to your Claude Code settings (`.claude/settings.json` or project settings):
+
+```json
+{
+  "mcpServers": {
+    "repo-harness": {
+      "command": "repo-harness",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### Available tools
+
+| Tool | Description | Input |
+|------|-------------|-------|
+| `repo_scan` | Scan a repository and return its structural model | `{path}` |
+| `repo_score` | Score harness effectiveness (0-100) | `{path}` |
+| `repo_bootstrap` | Full bootstrap pipeline (always non-interactive) | `{path, min_score?, skip_inference?}` |
+| `repo_check` | Check for drift between artifacts and repo | `{path}` |
+| `repo_remediate` | Fix scoring deficiencies using LLM remediation | `{path}` |
+
+All tools return JSON. Authentication uses environment variables (same as CLI: `ANTHROPIC_API_KEY` or Google Cloud ADC for Vertex AI).
+
 ## Project structure
 
 ```
-cmd/repo-harness/          CLI entrypoint (cobra)
+cmd/repo-harness/          CLI entrypoint (cobra) + MCP server
 internal/
   model/                   Core data types (RepoModel, FeatureStatus, etc.)
   scanner/                 Deterministic repo scanner (7 detector modules)
@@ -232,6 +293,7 @@ internal/
   generator/               Artifact generation (AGENTS.md, scripts, tracking files)
   validator/               Post-generation validation (commands, refs, secrets, constraints)
   scorer/                  Harness effectiveness scoring (7 dimensions, 0-100)
+  remediation/             LLM-powered self-healing (fix deficiencies, re-score)
   maintainer/              Drift detection and failure learning
 ```
 

@@ -12,6 +12,7 @@ import (
 	"github.com/pmiddleton/repo-harness/internal/interview"
 	"github.com/pmiddleton/repo-harness/internal/maintainer"
 	"github.com/pmiddleton/repo-harness/internal/model"
+	"github.com/pmiddleton/repo-harness/internal/remediation"
 	"github.com/pmiddleton/repo-harness/internal/scanner"
 	"github.com/pmiddleton/repo-harness/internal/scorer"
 	"github.com/pmiddleton/repo-harness/internal/validator"
@@ -34,6 +35,7 @@ func main() {
 	rootCmd.AddCommand(checkCmd())
 	rootCmd.AddCommand(learnCmd())
 	rootCmd.AddCommand(scoreCmd())
+	rootCmd.AddCommand(mcpCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -243,6 +245,46 @@ func bootstrapCmd() *cobra.Command {
 				fmt.Printf("  Warning: scoring failed: %v\n", err)
 			} else {
 				printScoreResult(scoreResult, false)
+
+				// Phase 7: Remediation (if score below threshold and LLM available)
+				if scoreResult.Total < minScore && !skipInference {
+					cfg := inference.Config{
+						APIKey:     apiKey,
+						Model:      llmModel,
+						Vertex:     useVertex,
+						GCPProject: gcpProject,
+						GCPRegion:  gcpRegion,
+					}
+
+					const maxRemediationAttempts = 2
+					for attempt := 1; attempt <= maxRemediationAttempts; attempt++ {
+						fmt.Printf("\n==> Remediation attempt %d/%d...\n", attempt, maxRemediationAttempts)
+						remResult, remErr := remediation.Remediate(cmd.Context(), path, scoreResult, m, cfg)
+						if remErr != nil {
+							fmt.Printf("  Warning: remediation failed: %v\n", remErr)
+							break
+						}
+
+						// Re-score after remediation
+						fmt.Println("\n==> Re-scoring after remediation...")
+						newScore, scoreErr := scorer.Score(path)
+						if scoreErr != nil {
+							fmt.Printf("  Warning: re-scoring failed: %v\n", scoreErr)
+							break
+						}
+
+						remResult.ScoreAfter = newScore.Total
+						printRemediationResult(remResult)
+						printScoreResult(newScore, false)
+
+						scoreResult = newScore
+						if scoreResult.Total >= minScore {
+							fmt.Printf("Score improved to %d/%d (threshold: %d). Remediation successful.\n", scoreResult.Total, scoreResult.MaxScore, minScore)
+							break
+						}
+					}
+				}
+
 				if scoreResult.Total < minScore {
 					fmt.Printf("Score %d/%d is below minimum threshold of %d. Removing generated artifacts.\n", scoreResult.Total, scoreResult.MaxScore, minScore)
 					removeGeneratedArtifacts(path, result)
@@ -617,6 +659,21 @@ func printScoreResult(r *model.ScoreResult, showDetails bool) {
 		}
 	}
 	fmt.Println()
+}
+
+func printRemediationResult(r *remediation.Result) {
+	fmt.Printf("\nRemediation attempt %d: %d → %d\n", r.Attempt, r.ScoreBefore, r.ScoreAfter)
+	if len(r.FixesApplied) == 0 {
+		fmt.Println("  No fixes applied.")
+		return
+	}
+	fmt.Printf("  Fixes applied (%d):\n", len(r.FixesApplied))
+	for _, f := range r.FixesApplied {
+		fmt.Printf("    [%s] %s\n", f.Dimension, f.Description)
+		for _, file := range f.FilesChanged {
+			fmt.Printf("      ~ %s\n", file)
+		}
+	}
 }
 
 func removeGeneratedArtifacts(root string, result *generator.Result) {
