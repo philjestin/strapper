@@ -75,9 +75,12 @@ func scanCmd() *cobra.Command {
 
 func inferCmd() *cobra.Command {
 	var (
-		apiKey    string
-		llmModel string
+		apiKey     string
+		llmModel   string
 		outputJSON bool
+		useVertex  bool
+		gcpProject string
+		gcpRegion  string
 	)
 
 	cmd := &cobra.Command{
@@ -109,8 +112,11 @@ func inferCmd() *cobra.Command {
 			// Run inference
 			fmt.Println("\n==> Running LLM inference...")
 			cfg := inference.Config{
-				APIKey: apiKey,
-				Model:  llmModel,
+				APIKey:     apiKey,
+				Model:      llmModel,
+				Vertex:     useVertex,
+				GCPProject: gcpProject,
+				GCPRegion:  gcpRegion,
 			}
 			result, err := inference.Infer(cmd.Context(), m, files, cfg)
 			if err != nil {
@@ -133,6 +139,9 @@ func inferCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&apiKey, "api-key", "", "Anthropic API key (defaults to ANTHROPIC_API_KEY env)")
 	cmd.Flags().StringVar(&llmModel, "model", "", "Model to use (defaults to claude-sonnet-4-5)")
+	cmd.Flags().BoolVar(&useVertex, "vertex", false, "Use Vertex AI with Google Cloud auth (requires gcloud auth)")
+	cmd.Flags().StringVar(&gcpProject, "gcp-project", "", "GCP project ID (required with --vertex, or set GOOGLE_CLOUD_PROJECT)")
+	cmd.Flags().StringVar(&gcpRegion, "gcp-region", "", "GCP region (required with --vertex, e.g. us-east5)")
 	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output raw JSON")
 	return cmd
 }
@@ -144,6 +153,9 @@ func bootstrapCmd() *cobra.Command {
 		skipInference  bool
 		apiKey         string
 		llmModel       string
+		useVertex      bool
+		gcpProject     string
+		gcpRegion      string
 	)
 
 	cmd := &cobra.Command{
@@ -173,8 +185,11 @@ func bootstrapCmd() *cobra.Command {
 
 				fmt.Println("\n==> Running LLM inference...")
 				cfg := inference.Config{
-					APIKey: apiKey,
-					Model:  llmModel,
+					APIKey:     apiKey,
+					Model:      llmModel,
+					Vertex:     useVertex,
+					GCPProject: gcpProject,
+					GCPRegion:  gcpRegion,
 				}
 				infResult, err = inference.Infer(cmd.Context(), m, files, cfg)
 				if err != nil {
@@ -227,6 +242,9 @@ func bootstrapCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&skipInference, "skip-inference", false, "Skip LLM inference (deterministic output only)")
 	cmd.Flags().StringVar(&apiKey, "api-key", "", "Anthropic API key (defaults to ANTHROPIC_API_KEY env)")
 	cmd.Flags().StringVar(&llmModel, "model", "", "Model to use for inference (defaults to claude-sonnet-4-5)")
+	cmd.Flags().BoolVar(&useVertex, "vertex", false, "Use Vertex AI with Google Cloud auth (requires gcloud auth)")
+	cmd.Flags().StringVar(&gcpProject, "gcp-project", "", "GCP project ID (required with --vertex, or set GOOGLE_CLOUD_PROJECT)")
+	cmd.Flags().StringVar(&gcpRegion, "gcp-region", "", "GCP region (required with --vertex, e.g. us-east5)")
 	return cmd
 }
 

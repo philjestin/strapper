@@ -30,7 +30,11 @@ go build -o repo-harness ./cmd/repo-harness
 # Scan a repo and generate all artifacts (deterministic, no API key needed)
 repo-harness bootstrap --skip-inference --non-interactive /path/to/repo
 
-# Full bootstrap with LLM-enhanced output (requires ANTHROPIC_API_KEY)
+# Full bootstrap with Vertex AI (Google Cloud auth)
+gcloud auth application-default login
+repo-harness bootstrap --vertex --gcp-project my-project --gcp-region us-east5 /path/to/repo
+
+# Full bootstrap with Anthropic API key
 export ANTHROPIC_API_KEY=sk-ant-...
 repo-harness bootstrap /path/to/repo
 
@@ -53,11 +57,14 @@ repo-harness scan --json /path/to/repo
 ### Bootstrap flags
 
 ```
---skip-inference    Skip LLM inference (deterministic output only, no API key needed)
---non-interactive   Skip the clarifying interview, use defaults
---skip-validation   Skip post-generation validation
---api-key string    Anthropic API key (defaults to ANTHROPIC_API_KEY env)
---model string      Claude model for inference (defaults to claude-sonnet-4-5)
+--skip-inference       Skip LLM inference (deterministic output only, no auth needed)
+--non-interactive      Skip the clarifying interview, use defaults
+--skip-validation      Skip post-generation validation
+--vertex               Use Vertex AI with Google Cloud auth
+--gcp-project string   GCP project ID (required with --vertex, or set GOOGLE_CLOUD_PROJECT / ANTHROPIC_VERTEX_PROJECT_ID)
+--gcp-region string    GCP region (required with --vertex, or set GOOGLE_CLOUD_REGION / CLOUD_ML_REGION)
+--api-key string       Anthropic API key (defaults to ANTHROPIC_API_KEY env)
+--model string         Claude model for inference (defaults to claude-sonnet-4-5)
 ```
 
 ## What it detects
@@ -94,7 +101,7 @@ agent/progress.md                 # Tracking: append-only progress log
 
 ## LLM inference
 
-When run with an Anthropic API key, the inference engine enhances the generated artifacts with:
+The inference engine enhances generated artifacts with:
 
 - **Architecture summary** — systems, domains, data flow described for agent consumption
 - **Command matrix** — verified build/test/lint/format/dev commands per scope
@@ -103,13 +110,49 @@ When run with an Anthropic API key, the inference engine enhances the generated 
 
 The inference call sends the structural model JSON plus a curated selection of representative files (README, build configs, CI workflows, key source modules) to Claude via tool_use for structured output. Total context is capped at ~20k tokens.
 
+### Authentication
+
+Two authentication methods are supported:
+
+**Vertex AI (Google Cloud)** — uses Application Default Credentials from `gcloud auth`:
+
 ```sh
-# Standalone inference
+gcloud auth login --update-adc
+repo-harness infer --vertex --gcp-project my-project --gcp-region us-east5 /path/to/repo
+
+# Or use environment variables (also picks up ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION)
+export GOOGLE_CLOUD_PROJECT=my-project
+export GOOGLE_CLOUD_REGION=us-east5
+repo-harness infer --vertex /path/to/repo
+```
+
+If you already have `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` set (e.g. for Claude Code), just pass `--vertex`:
+
+```sh
+repo-harness bootstrap --vertex /path/to/repo
+```
+
+**Anthropic API** — uses an API key directly:
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
 repo-harness infer /path/to/repo
+
+# Or pass inline
+repo-harness infer --api-key sk-ant-... /path/to/repo
+```
+
+### Examples
+
+```sh
+# Standalone inference with JSON output
 repo-harness infer --json /path/to/repo
 
 # Override model
 repo-harness infer --model claude-sonnet-4-5 /path/to/repo
+
+# Full bootstrap with Vertex AI
+repo-harness bootstrap --vertex --gcp-project my-project --gcp-region us-east5 /path/to/repo
 ```
 
 ## Drift detection

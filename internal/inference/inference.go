@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/vertex"
 	"github.com/pmiddleton/repo-harness/internal/model"
 )
 
@@ -47,15 +49,38 @@ type InferredConstraint struct {
 
 // Config controls inference behavior.
 type Config struct {
-	APIKey string // Anthropic API key (defaults to ANTHROPIC_API_KEY env)
-	Model  string // model to use (defaults to claude-sonnet-4-5)
+	APIKey     string // Anthropic API key (defaults to ANTHROPIC_API_KEY env)
+	Model      string // model to use (defaults to claude-sonnet-4-5)
+	Vertex     bool   // use Vertex AI with Google Cloud auth
+	GCPProject string // GCP project ID (required when Vertex is true)
+	GCPRegion  string // GCP region (required when Vertex is true, e.g. "us-east5")
 }
 
 // Infer runs LLM-assisted architecture inference on the repo model.
 func Infer(ctx context.Context, m *model.RepoModel, files []SelectedFile, cfg Config) (*Result, error) {
 	// Build client
 	opts := []option.RequestOption{}
-	if cfg.APIKey != "" {
+	if cfg.Vertex {
+		if cfg.GCPProject == "" {
+			cfg.GCPProject = os.Getenv("GOOGLE_CLOUD_PROJECT")
+		}
+		if cfg.GCPProject == "" {
+			cfg.GCPProject = os.Getenv("ANTHROPIC_VERTEX_PROJECT_ID")
+		}
+		if cfg.GCPProject == "" {
+			return nil, fmt.Errorf("--gcp-project is required when using --vertex (or set GOOGLE_CLOUD_PROJECT / ANTHROPIC_VERTEX_PROJECT_ID)")
+		}
+		if cfg.GCPRegion == "" {
+			cfg.GCPRegion = os.Getenv("GOOGLE_CLOUD_REGION")
+		}
+		if cfg.GCPRegion == "" {
+			cfg.GCPRegion = os.Getenv("CLOUD_ML_REGION")
+		}
+		if cfg.GCPRegion == "" {
+			return nil, fmt.Errorf("--gcp-region is required when using --vertex (or set GOOGLE_CLOUD_REGION / CLOUD_ML_REGION)")
+		}
+		opts = append(opts, vertex.WithGoogleAuth(ctx, cfg.GCPRegion, cfg.GCPProject))
+	} else if cfg.APIKey != "" {
 		opts = append(opts, option.WithAPIKey(cfg.APIKey))
 	}
 	client := anthropic.NewClient(opts...)
